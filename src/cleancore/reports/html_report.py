@@ -75,6 +75,10 @@ def render(result: Any, plan: Any = None, recovery: Any = None) -> str:
     parts.append(f'<p><span class="badge {_e(verdict)}">{_e(verdict.replace("_", " ").upper())}</span> '
                  f"&nbsp; risk score <b>{_e(result.score)}</b>/100</p>")
     parts.append(f'<div class="caveat">{_e(VERDICT_CAVEAT)}</div>')
+    coverage = (result.details or {}).get("coverage_warning")
+    if coverage:
+        parts.append(f'<div class="caveat" style="border-left-color:#d29922"><b>Limited coverage:</b> '
+                     f"{_e(coverage)}</div>")
 
     # engines
     parts.append("<h2>Engines</h2><table><tr><th>Engine</th><th>Status</th><th>Version</th><th>Detail</th></tr>")

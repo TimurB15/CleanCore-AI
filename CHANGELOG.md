@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- DLL side-loading detection: a suspicious DLL next to a validly signed program that loads it is a
+  detection; the host program is flagged as a side-loading lure. Verified against a real side-loading
+  kit (renamed signed Notepad++ updater + fake `libcurl.dll`), which 0.1.0 missed.
+- Masquerade signals: forged/stub Authenticode signatures, DLLs exporting functions with no imports,
+  exports mimicking well-known libraries, identity mismatch, non-standard sections, file inflation; a
+  correlation step turns 3+ strong signals into a detection. Checked against ~1,070 legitimate binaries
+  with no false SUSPICIOUS/MALICIOUS verdicts.
+- Third-party YARA rule packs (e.g. YARA Forge), installed only on explicit user action, with score-based
+  severity; `cleancore rules …` commands and a Settings section. Better ClamAV discovery with database
+  age warnings.
+- "Limited coverage" warning on results and reports when no rule pack or ClamAV is installed.
+
+### Changed
+- The main window opens in about a second; engines load in the background. Large native modules
+  (LIEF, YARA-X) are imported lazily.
+
 ## [0.1.0] - 2026-12-03
 
 Initial MVP.

@@ -31,6 +31,18 @@ class DashboardPage(QWidget):
         err_row.addWidget(self.open_settings_btn)
         root.addLayout(err_row)
 
+        # Signature coverage: warn when no third-party signature source (rule pack / ClamAV) is available.
+        self.coverage_banner = label("", "banner", selectable=True)
+        self.coverage_banner.hide()
+        self.coverage_settings_btn = QPushButton("Install rule pack…")
+        self.coverage_settings_btn.clicked.connect(lambda: state.navigate.emit("settings"))
+        self.coverage_settings_btn.hide()
+        cov_row = QHBoxLayout()
+        cov_row.addWidget(self.coverage_banner, 1)
+        cov_row.addWidget(self.coverage_settings_btn)
+        root.addLayout(cov_row)
+        self._last_statuses: list[Any] | None = None
+
         hero = Card("info")
         hero.body.addWidget(label("Give it a file, get back the same file — clean.", "h2"))
         hero.body.addWidget(
@@ -77,9 +89,12 @@ class DashboardPage(QWidget):
         root.addLayout(eng_head)
         self.engine_table = make_table(["Engine", "Status", "Version", "Detail"])
         root.addWidget(self.engine_table, 1)
+        self.packs_label = label("", "muted")
+        root.addWidget(self.packs_label)
 
         state.service_changed.connect(self.refresh_all)
         state.data_changed.connect(self.refresh_stats)
+        state.data_changed.connect(self.refresh_coverage)
         self.refresh_all()
 
     def refresh_all(self) -> None:
@@ -94,6 +109,7 @@ class DashboardPage(QWidget):
         self.refresh_btn.setEnabled(self.state.service is not None)
         self.refresh_engines(force=False)
         self.refresh_stats()
+        self.refresh_coverage()
 
     def refresh_engines(self, force: bool) -> None:
         service = self.state.service
@@ -115,6 +131,32 @@ class DashboardPage(QWidget):
             status = "available" if s.available else ("missing (optional)" if s.optional else "MISSING")
             rows.append([s.name, status, s.version or "", s.detail or ""])
         set_rows(self.engine_table, rows)
+        self._last_statuses = list(statuses)
+        self.refresh_coverage()
+
+    def _usable_packs(self) -> list[Any]:
+        from cleancore.detection.rule_packs import list_installed_packs
+
+        if not getattr(self.state.settings, "enable_rule_packs", True):
+            return []
+        return list_installed_packs()
+
+    def refresh_coverage(self) -> None:
+        """Pack/rule counts and the 'only built-in heuristics' warning (shown once engines were checked)."""
+        from cleancore.detection.rule_packs import coverage_warning
+
+        packs = self._usable_packs()
+        rules = sum(int(getattr(p, "rule_count", 0) or 0) for p in packs)
+        if not getattr(self.state.settings, "enable_rule_packs", True):
+            self.packs_label.setText("Signature rule packs: disabled in Settings.")
+        else:
+            self.packs_label.setText(f"Signature rule packs: {len(packs)} installed, {rules} rules.")
+        warning = None
+        if self._last_statuses is not None and self.state.service is not None:
+            warning = coverage_warning(self._last_statuses, packs)
+        self.coverage_banner.setText(warning or "")
+        self.coverage_banner.setVisible(bool(warning))
+        self.coverage_settings_btn.setVisible(bool(warning))
 
     def _engines_failed(self, message: str) -> None:
         self.refresh_btn.setEnabled(self.state.service is not None)

@@ -167,7 +167,7 @@ def test_signature_engine_findings(settings, tmp_path):
 # ============================================================================ PE analyzer
 PE_KEYS = {"machine", "is_64", "is_dll", "timestamp", "entry_point_rva", "entry_section", "sections", "imports",
            "overlay_offset", "overlay_size", "security_dir", "signed_end", "appended_after_signature",
-           "embedded_pe", "version_info"}
+           "embedded_pe", "version_info", "exports", "export_count", "delay_imports", "signals"}
 SECTION_KEYS = {"name", "virtual_address", "virtual_size", "raw_offset", "raw_size", "entropy", "executable",
                 "writable"}
 
@@ -848,3 +848,38 @@ def test_identify_zip_with_leading_data_and_sfx_pe():
     assert ftype == FileType.PE and "ZIP" in desc
     assert identify(make_pe(), "plain.exe")[1].find("ZIP") < 0
     assert identify(b"\x00" * 100 + b"PK\x05\x06" + b"\x00" * 18, "x")[0] != FileType.ZIP  # empty/garbage EOCD
+
+
+# ============================================================================ PE exports / identity signals
+def test_pe_exports_imports_and_version_info_from_builder(settings):
+    data = make_pe(dll=True, imports={"KERNEL32.dll": ["GetProcAddress"]}, exports=["Zeta", "Alpha"],
+                   version_info={"OriginalFilename": "widget.dll", "ProductName": "Widget"})
+    findings, ctx, _ = run_engine(PEAnalyzerEngine, data, "widget.dll", settings)
+    pe = ctx.details["pe"]
+    assert pe["exports"] == ["Alpha", "Zeta"] and pe["export_count"] == 2
+    assert pe["imports"] == {"kernel32.dll": ["GetProcAddress"]}
+    assert pe["version_info"]["OriginalFilename"] == "widget.dll"
+    assert pe["signals"] == {}
+    assert not any(f.kind in ("indicator", "detection") for f in findings)
+
+
+def test_pe_stub_certificate_is_high_indicator_only(settings):
+    findings, _ctx, _ = run_engine(PEAnalyzerEngine, make_pe(certificate=b"\x30" * 64), "a.exe", settings)
+    forged = [f for f in findings if f.evidence.get("signal") == "forged_signature"]
+    assert len(forged) == 1 and forged[0].kind == "indicator" and forged[0].severity == Severity.HIGH
+    assert not any(f.kind == "detection" for f in findings)
+
+
+def test_pe_identity_signals_survive_fuzzing(settings):
+    base = make_pe(dll=True, exports=[f"curl_{i}" for i in range(20)], certificate=b"\x30" * 300,
+                   version_info={"OriginalFilename": "x.dll", "InternalName": "x"},
+                   imports={"a.dll": ["b"]})
+    rng = random.Random(5)
+    engine = PEAnalyzerEngine(settings)
+    for _ in range(150):
+        blob = bytearray(base)
+        for _ in range(rng.randrange(1, 40)):
+            blob[rng.randrange(len(blob))] = rng.getrandbits(8)
+        ctx, _ = make_ctx(bytes(blob), "libcurl.dll", settings)
+        if engine.applies(ctx):
+            engine.run(ctx)  # must never raise

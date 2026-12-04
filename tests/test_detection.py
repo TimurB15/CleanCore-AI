@@ -588,7 +588,7 @@ def test_die_parsing_old_format(settings, monkeypatch, tmp_path):
 
 # ------------------------------------------------------------------------------------------- LIEF
 
-lief_available = pytest.mark.skipif(lief_adapter._lief is None, reason="lief not installed")
+lief_available = pytest.mark.skipif(lief_adapter._get_lief() is None, reason="lief not installed")
 
 
 @lief_available
@@ -946,3 +946,34 @@ def test_private_copy_uses_neutral_name_for_other_types(settings, tmp_path):
     seen.clear()
     Analyzer(settings, engines=[PathEngine(settings)]).analyze_bytes(b"inert", "a.exe")
     assert seen == {}
+
+
+# ------------------------------------------------------------------------------------------ score metas
+
+
+def test_user_rule_with_score_uses_score_mapping(settings, isolated_home):
+    rules_dir = isolated_home / "rules"
+    rules_dir.mkdir(parents=True)
+    (rules_dir / "sigbase.yar").write_text(
+        'rule SigBase_Style { meta: score = 80 strings: $a = "user-score-test-token" condition: $a }\n'
+        'rule SigBase_Low { meta: score = 45 strings: $a = "user-score-low-token" condition: $a }',
+        encoding="utf-8",
+    )
+    findings = {
+        f.evidence["rule"]: f
+        for f in yara_engine.YaraEngine(settings).run(make_ctx(b"user-score-test-token user-score-low-token", settings))
+    }
+    assert findings["SigBase_Style"].kind == "detection" and findings["SigBase_Style"].severity == Severity.HIGH
+    assert findings["SigBase_Low"].kind == "indicator"
+    assert "pack" not in findings["SigBase_Style"].evidence  # loose user rules are not packs
+
+
+def test_builtin_and_unscored_user_rules_keep_previous_mapping():
+    assert yara_engine.classify_rule({}, third_party=False) == ("indicator", Severity.MEDIUM, 0.6)
+    kind, sev, conf = yara_engine.classify_rule({"kind": "detection", "severity": "high"}, third_party=False)
+    assert (kind, sev, conf) == ("detection", Severity.HIGH, 0.6)
+
+
+def test_yara_detail_mentions_missing_rule_packs(settings):
+    ok, _v, detail = yara_engine.YaraEngine(settings).available()
+    assert ok and "no third-party rule packs" in detail

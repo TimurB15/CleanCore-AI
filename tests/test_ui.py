@@ -530,3 +530,134 @@ def test_register_known_good_copies(
     assert service.vault.registered[0][1] is service.analyzer  # detection check uses the real analyzer
     assert [e for e, _kw in service.audit.events] == ["baseline_register"]
     assert service.audit.events[0][1]["path"] == str(good)
+
+
+# ---- non-blocking startup ----------------------------------------------------------------------------------
+
+
+def test_background_startup_shows_window_before_service_is_ready(qtbot: Any, tmp_path: Path) -> None:
+    """The window must appear immediately; the service + engine probe run on a worker thread."""
+    import threading
+
+    from cleancore.ui.state import LOADING_MESSAGE
+
+    release = threading.Event()
+    built_on: list[threading.Thread] = []
+    probed: list[bool] = []
+
+    class SlowService(FakeService):
+        def __init__(self, settings: Settings) -> None:
+            built_on.append(threading.current_thread())
+            assert release.wait(10)  # simulates a slow native import / antivirus scan
+            super().__init__(settings)
+            statuses = self.analyzer.engine_statuses
+
+            def probe(refresh: bool = False) -> Any:
+                probed.append(threading.current_thread() is not threading.main_thread())
+                return statuses(refresh)
+
+            self.analyzer.engine_statuses = probe
+
+    settings = Settings(output_dir=str(tmp_path / "out"), ai_mode="off", enable_clamav=False)
+    st = AppState(settings, service_factory=SlowService, background=True)
+    w = MainWindow(st)
+    qtbot.addWidget(w)
+    try:
+        assert st.loading and st.service is None and st.service_error is None
+        assert w.statusBar().currentMessage() == LOADING_MESSAGE
+        scan = w.pages["scan"]
+        qtbot.waitUntil(lambda: bool(built_on), timeout=5000)  # build started once the event loop ran
+        assert built_on[0] is not threading.main_thread()
+        assert built_on[0].daemon  # never blocks or crashes closing the app while engines still load
+        assert scan.status.text() == LOADING_MESSAGE
+        assert not scan.drop.isEnabled()
+        assert w.pages["dashboard"].engine_table.item(0, 0).text() == LOADING_MESSAGE
+        release.set()
+        qtbot.waitUntil(lambda: st.service is not None, timeout=5000)
+        assert not st.loading
+        assert probed and probed[0]  # engine availability warmed off the GUI thread
+        assert scan.drop.isEnabled()
+        assert scan.status.text() == "Ready."
+        assert w.statusBar().currentMessage().startswith("Ready")
+        dash = w.pages["dashboard"]
+        qtbot.waitUntil(lambda: dash.engine_table.item(0, 0).text() == "yara", timeout=5000)
+    finally:
+        release.set()
+        st.wait_loading(5)
+        st.wait_all()
+
+
+def test_background_startup_failure_is_shown(qtbot: Any, tmp_path: Path) -> None:
+    def broken(_s: Settings) -> Any:
+        raise RuntimeError("database locked")
+
+    st = AppState(Settings(output_dir=str(tmp_path)), service_factory=broken, background=True)
+    w = MainWindow(st)
+    qtbot.addWidget(w)
+    qtbot.waitUntil(lambda: not st.loading, timeout=5000)
+    assert st.service is None
+    assert "database locked" in (st.service_error or "")
+    assert "database locked" in w.statusBar().currentMessage()
+    assert "database locked" in w.pages["dashboard"].error_banner.text()
+    assert not w.pages["scan"].drop.browse_btn.isEnabled()
+
+
+def test_settings_change_supersedes_background_build(qtbot: Any, tmp_path: Path) -> None:
+    """A synchronous rebuild (settings saved) wins over a slower startup build still in flight."""
+    import threading
+
+    release = threading.Event()
+    built: list[str] = []
+
+    def factory(settings: Settings) -> Any:
+        if not built:
+            built.append("startup")
+            assert release.wait(10)
+            return FakeService(settings)
+        built.append("rebuild")
+        return FakeService(settings)
+
+    st = AppState(Settings(output_dir=str(tmp_path / "a")), service_factory=factory, background=True)
+    w = MainWindow(st)
+    qtbot.addWidget(w)
+    try:
+        qtbot.waitUntil(lambda: built == ["startup"], timeout=5000)
+        st.settings = Settings(output_dir=str(tmp_path / "b"))
+        st.rebuild_service()
+        newer = st.service
+        assert newer is not None and not st.loading
+        release.set()
+        assert st.wait_loading(5)
+        qtbot.wait(50)  # deliver the queued (stale) result
+        assert st.service is newer  # the stale startup result was discarded
+    finally:
+        release.set()
+        st.wait_loading(5)
+        st.wait_all()
+
+
+def test_analyzer_caches_engine_status_and_is_thread_safe() -> None:
+    import threading
+
+    from cleancore.core.engine import Engine
+    from cleancore.core.orchestrator import Analyzer
+
+    calls: list[int] = []
+
+    class Probe(Engine):
+        name = "probe"
+
+        def available(self) -> tuple[bool, str | None, str | None]:
+            calls.append(1)
+            return True, "1", None
+
+    analyzer = Analyzer(Settings(), engines=[Probe(Settings())])
+    threads = [threading.Thread(target=analyzer.engine_statuses) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(calls) == 1  # probed once per session
+    assert analyzer.engine_statuses()[0].available
+    analyzer.engine_statuses(refresh=True)
+    assert len(calls) == 2

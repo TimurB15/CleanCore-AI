@@ -36,6 +36,7 @@ class ThreatCategory(StrEnum):
     MALFORMED = "malformed"
     CAPABILITY = "capability"
     INFORMATION = "information"
+    SIDELOADING = "sideloading"
 
 
 FindingKind = Literal["detection", "indicator", "info"]

@@ -9,6 +9,8 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -19,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from cleancore.core import policy
 from cleancore.core.audit import AuditLog
 from cleancore.core.config import Settings, data_home
+from cleancore.core.correlation import correlate
 from cleancore.core.engine import Engine, ScanBudget, ScanContext
 from cleancore.core.evidence import AnalysisResult, FileIdentity
 from cleancore.detection.findings import EngineStatus, Finding, Severity, ThreatCategory
@@ -32,6 +35,7 @@ Progress = Callable[[str, int], None]
 ENGINE_CLASSES: list[str] = [
     "cleancore.inspection.signatures:SignatureEngine",
     "cleancore.inspection.pe_analyzer:PEAnalyzerEngine",
+    "cleancore.inspection.sideload:SideloadEngine",
     "cleancore.reverse_engineering.lief_adapter:LiefEngine",
     "cleancore.inspection.archive_analyzer:ArchiveEngine",
     "cleancore.inspection.document_analyzer:DocumentEngine",
@@ -45,15 +49,25 @@ ENGINE_CLASSES: list[str] = [
 ]
 
 
+SLOW_STEP_SECONDS = 1.0
+"""Engine loads / availability probes slower than this are logged as warnings (startup diagnostics)."""
+
+
 def load_engines(settings: Settings) -> list[Engine]:
+    """Import and construct the engines. Engine modules and constructors must stay cheap: native modules
+    (lief, yara_x, ...) and external tools are loaded on first use (``available()``/``run()``), never here."""
     engines: list[Engine] = []
     for spec in ENGINE_CLASSES:
         module_name, cls_name = spec.split(":")
+        t0 = time.perf_counter()
         try:
             cls = getattr(importlib.import_module(module_name), cls_name)
             engines.append(cls(settings))
         except Exception as exc:  # noqa: BLE001 - a broken optional module must never break the app
             log.warning("engine %s failed to load: %s", spec, exc)
+        elapsed = time.perf_counter() - t0
+        if elapsed > SLOW_STEP_SECONDS:
+            log.warning("loading engine %s took %.1fs", spec, elapsed)
     return engines
 
 
@@ -62,16 +76,29 @@ class Analyzer:
         self.settings = settings or Settings.load()
         self.engines = engines if engines is not None else load_engines(self.settings)
         self._status_cache: dict[str, EngineStatus] = {}
+        self._status_lock = threading.Lock()
 
     def engine_statuses(self, refresh: bool = False) -> list[EngineStatus]:
+        """Availability of every engine, probed once per Analyzer (i.e. per service/session) and cached.
+
+        Probing may load native modules or compile YARA rules, so GUI callers run this off the GUI thread.
+        Thread-safe: concurrent callers (startup warm-up, dashboard refresh, a scan) probe each engine once.
+        """
         out = []
-        for e in self.engines:
-            if refresh or e.name not in self._status_cache:
-                try:
-                    self._status_cache[e.name] = e.status()
-                except Exception as exc:  # noqa: BLE001 - availability probes must never crash the app
-                    self._status_cache[e.name] = EngineStatus(name=e.name, available=False, detail=str(exc))
-            out.append(self._status_cache[e.name].model_copy())
+        with self._status_lock:
+            for e in self.engines:
+                if refresh or e.name not in self._status_cache:
+                    t0 = time.perf_counter()
+                    try:
+                        self._status_cache[e.name] = e.status()
+                    except Exception as exc:  # noqa: BLE001 - availability probes must never crash the app
+                        self._status_cache[e.name] = EngineStatus(
+                            name=e.name, available=False, detail=str(exc)
+                        )
+                    elapsed = time.perf_counter() - t0
+                    if elapsed > SLOW_STEP_SECONDS:
+                        log.warning("availability check of engine %s took %.1fs", e.name, elapsed)
+                out.append(self._status_cache[e.name].model_copy())
         return out
 
     def analyze_path(self, path: str | Path, progress: Progress | None = None) -> AnalysisResult:
@@ -197,6 +224,7 @@ class Analyzer:
             "decompressed_bytes": budget.bytes_used,
             "embedded_scans": budget.scans,
         }
+        result.findings.extend(correlate(result.findings, ctx.details))
         result.findings = _dedupe_embedded(result.findings)
         result.details = ctx.details
         result.finished = datetime.now(UTC)
@@ -308,8 +336,20 @@ class CleanCoreService:
 
     def analyze(self, path: str | Path, progress: Progress | None = None) -> AnalysisResult:
         result = self.analyzer.analyze_path(path, progress)
+        result.details["coverage_warning"] = self.coverage_warning(result.engines)
         self.audit.record("analyze", path=str(path), sha256=result.identity.sha256, verdict=result.verdict)
         return result
+
+    def coverage_warning(self, engines=None) -> str | None:
+        """Text warning that only built-in heuristics ran (no rule pack and no ClamAV), else None."""
+        from cleancore.detection.rule_packs import coverage_warning, list_installed_packs
+
+        packs = list_installed_packs(self.home) if getattr(self.settings, "enable_rule_packs", True) else []
+        try:
+            return coverage_warning(engines if engines is not None else self.analyzer.engine_statuses(), packs)
+        except Exception:  # a warning helper must never break analysis
+            log.debug("coverage warning failed", exc_info=True)
+            return None
 
     def plan(self, result: AnalysisResult):
         from cleancore.recovery.planner import plan_recovery

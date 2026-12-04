@@ -25,6 +25,16 @@
 Only original CleanCore rules (MIT) ship in `src/cleancore/detection/rules`. Users may add their own
 rules in `%LOCALAPPDATA%\CleanCoreAI\rules`.
 
+### Third-party rule packs (NOT bundled; downloaded by the user)
+| Source | License | Notes |
+|---|---|---|
+| YARA Forge (`YARAHQ/yara-forge`) | Tool: GPL-3.0; each rule keeps its original license in its `license` meta | Weekly GitHub release assets `yara-forge-rules-core.zip` / `-extended.zip` / `-full.zip` (plus `yara-forge-log.txt`, `yara-forge-rule-issues.yml`). Rules collected from 45+ public repositories; sources with redistribution-restrictive licenses (e.g. Elastic License v2) are excluded upstream. Downloaded only on explicit user action (`cleancore rules update-yara-forge` / Settings button). |
+| Any zip of `.yar`/`.yara` files (e.g. signature-base) | Set by the rule author (signature-base: Detection Rule License 1.1) | Installed with `cleancore rules install`. |
+
+CleanCore never ships, mirrors or re-uploads these rules. Packs are stored per user in
+`%LOCALAPPDATA%\CleanCoreAI\rules\packs\<name>` with a `pack.json` (source URL, version, archive SHA-256,
+license note). Users are responsible for complying with the rule authors' license terms.
+
 An SBOM (CycloneDX JSON) is generated for every build and attached to each GitHub Release (`sbom.cdx.json`).
 The Windows build also ships transitive packages of the above (e.g. shiboken6, pydantic-core, typing-extensions,
 greenlet), all under permissive or LGPL licenses compatible with redistribution in a one-folder build.

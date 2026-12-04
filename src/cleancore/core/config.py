@@ -33,6 +33,11 @@ class Settings(BaseModel):
     tools: ToolPaths = Field(default_factory=ToolPaths)
     enable_ghidra: bool = False
     enable_clamav: bool = True
+    clamav_database_dir: str = ""
+    """Optional ClamAV signature database folder (auto-detected next to clamscan when empty)."""
+    enable_rule_packs: bool = True
+    """Use third-party YARA rule packs installed under <data home>/rules/packs (user-downloaded)."""
+    yara_forge_tier: str = "core"  # "core" | "extended" | "full" - default for the YARA Forge download
     ai_mode: str = "local"  # "off" | "local" | "cloud"
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "llama3.1:8b"

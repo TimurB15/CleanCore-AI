@@ -108,3 +108,15 @@ MALICIOUS verdict (`core/evidence.py:compute_verdict`).
 - **Embedded-host identity binding**: a signed program carved from an infected file is only REPAIRABLE when
   its version identity matches the outer file (or a baseline); otherwise UNCERTAIN.
 - **Sandbox**: isolation is re-checked after snapshot restore and before the VM starts.
+
+## Side-loading & masquerade detection
+- `details["pe"]` also carries `exports`, `export_count`, `delay_imports` and `signals` (signal name → evidence).
+- PE indicators: forged/stub Authenticode signature (HIGH), DLL with exports but no imports (MEDIUM),
+  library-mimicking exports with a mismatched identity (MEDIUM), file name ≠ OriginalFilename (LOW),
+  non-standard section names (LOW), file inflation (LOW).
+- `core/correlation.py: correlate(findings, details)`: ≥3 strong signals in one PE → `detection` HIGH
+  "Masquerading library with forged signature"; 2 → correlated HIGH indicator (verdict SUSPICIOUS).
+- `inspection/sideload.py: SideloadEngine` reads (never executes) sibling files in the analyzed file's
+  original folder: a suspicious DLL next to a validly signed host that loads it → `detection`
+  (category `sideloading`); an EXE whose sibling DLL shows the payload pattern → HIGH indicator.
+  Results in `details["sideload"]`.

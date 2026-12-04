@@ -45,6 +45,7 @@ def build(result: Any, plan: Any = None, recovery: Any = None) -> dict[str, Any]
         "verdict": str(result.verdict),
         "score": int(result.score),
         "caveat": VERDICT_CAVEAT,
+        "coverage_warning": (result.details or {}).get("coverage_warning"),
         "engines": [_model(e) for e in result.engines],
         "findings": [_model(f) for f in result.findings],
         "details": _details(result.details or {}),

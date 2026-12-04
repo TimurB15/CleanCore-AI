@@ -21,9 +21,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cleancore.core.config import Settings, ToolPaths
+from cleancore.core.config import Settings, ToolPaths, data_home
 from cleancore.ui import common
-from cleancore.ui.common import label, page_header
+from cleancore.ui.common import label, make_table, page_header, selected_payload, set_rows
 from cleancore.ui.state import AppState
 
 log = logging.getLogger(__name__)
@@ -43,6 +43,28 @@ TOOL_FIELDS = [
     ("clamscan", "ClamAV (clamscan)"),
     ("ghidra_headless", "Ghidra analyzeHeadless"),
 ]
+
+
+RULE_PACKS_INTRO = (
+    "CleanCore ships only a few built-in rules. To recognize known malware, install a community YARA rule "
+    "pack (or ClamAV). Packs are stored in {root}. Rules are compiled locally; nothing is uploaded."
+)
+
+
+def forge_confirm_text(tier: str) -> str:
+    return (
+        f"CleanCore will download the latest YARA Forge '{tier}' rule package:\n\n"
+        "  - release information from https://api.github.com/repos/YARAHQ/yara-forge/releases/latest\n"
+        f"  - the file yara-forge-rules-{tier}.zip from https://github.com/YARAHQ/yara-forge/releases "
+        "(HTTPS only, size-capped, SHA-256 checked against the digest GitHub publishes)\n\n"
+        "Nothing is uploaded: no files, hashes or analysis results leave this PC.\n\n"
+        "The rules are written by many third-party authors and collected by YARA Forge (tool licensed "
+        "GPL-3.0). Each rule keeps its author's license in its 'license' field; some sources restrict "
+        "commercial use. You are responsible for complying with those terms. CleanCore does not "
+        "redistribute these rules.\n\n"
+        "Community rules can produce false positives; matches are reported with their score.\n\n"
+        "Download now?"
+    )
 
 
 def _keyring_available() -> bool:
@@ -119,6 +141,9 @@ class SettingsPage(QWidget):
         form.addRow(self.clamav_check)
         form.addRow(self.ghidra_check)
         root.addWidget(g)
+
+        # Signature rule packs (third-party YARA rules the user installs)
+        self._build_rule_packs(root)
 
         # AI
         g = QGroupBox("AI analyst (advisory only)")
@@ -212,6 +237,145 @@ class SettingsPage(QWidget):
         state.busy_changed.connect(lambda _b: self._sync_enabled())
         state.settings_changed.connect(lambda: self.output_edit.setText(state.settings.output_dir))
         self.load()
+
+    # ---- signature rule packs -------------------------------------------------------------------------
+    def _build_rule_packs(self, root: QVBoxLayout) -> None:
+        from cleancore.detection.rule_packs import RulePackManager
+
+        self.pack_manager_factory: Any = lambda: RulePackManager(data_home())
+        self._packs_running = False
+        g = QGroupBox("Signature rule packs")
+        lay = QVBoxLayout(g)
+        lay.addWidget(label(RULE_PACKS_INTRO.format(root=RulePackManager(data_home()).root), "muted"))
+        self.rule_packs_check = QCheckBox("Use installed rule packs when scanning")
+        lay.addWidget(self.rule_packs_check)
+        self.packs_table = make_table(["Pack", "Rules", "Version", "Installed", "Source"])
+        self.packs_table.setMaximumHeight(150)
+        self.packs_table.itemSelectionChanged.connect(self._sync_enabled)
+        lay.addWidget(self.packs_table)
+        row = QHBoxLayout()
+        self.download_forge_btn = QPushButton(f"Download YARA Forge ({self._forge_tier()}) rules…")
+        self.download_forge_btn.clicked.connect(self.download_yara_forge)
+        self.install_pack_btn = QPushButton("Install pack from zip…")
+        self.install_pack_btn.clicked.connect(self._pick_pack_zip)
+        self.remove_pack_btn = QPushButton("Remove")
+        self.remove_pack_btn.clicked.connect(self.remove_selected_pack)
+        for b in (self.download_forge_btn, self.install_pack_btn, self.remove_pack_btn):
+            row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.packs_status = label("", "muted", selectable=True)
+        lay.addWidget(self.packs_status)
+        root.addWidget(g)
+        self.refresh_packs()
+
+    def _forge_tier(self) -> str:
+        tier = str(getattr(self.state.settings, "yara_forge_tier", "core") or "core").lower()
+        return tier if tier in ("core", "extended", "full") else "core"
+
+    def refresh_packs(self) -> None:
+        try:
+            packs = self.pack_manager_factory().list_packs()
+        except Exception as exc:  # noqa: BLE001 - listing problems are shown, never fatal
+            packs = []
+            self.packs_status.setText(f"Could not list rule packs: {exc}")
+        rows = [[p.name, p.rule_count, p.version or "", (p.installed_at or "")[:19], p.source_url or ""]
+                for p in packs]
+        set_rows(self.packs_table, rows, [p.name for p in packs])
+        if not packs and not self._packs_running:
+            self.packs_status.setText(
+                "No rule packs installed: only built-in heuristics and CleanCore's own rules are active."
+            )
+        if hasattr(self, "save_btn"):
+            self._sync_enabled()
+
+    def _start_pack_task(self, message: str, work: Any) -> None:
+        self._packs_running = True
+        self.packs_status.setText(message)
+        self._sync_enabled()
+        self.state.run_task(
+            work,
+            self._pack_task_done,
+            self._pack_task_failed,
+            on_progress=lambda m, _p: self.packs_status.setText(m),
+        )
+
+    def _pack_task_done(self, message: str) -> None:
+        self._packs_running = False
+        self.refresh_packs()
+        self.packs_status.setText(str(message))
+        self._sync_enabled()
+        self.state.data_changed.emit()  # lets the dashboard update its coverage banner
+
+    def _pack_task_failed(self, message: str) -> None:
+        self._packs_running = False
+        self.refresh_packs()
+        self.packs_status.setText(f"Rule pack operation failed: {message}")
+        self._sync_enabled()
+
+    @staticmethod
+    def _installed_message(mgr: Any, info: Any) -> str:
+        text = f"Installed {info.name}: {info.rule_count} rules (archive SHA-256 {info.archive_sha256})."
+        try:
+            text += " Compile check: " + mgr.compile_report(info.name).summary()
+        except Exception as exc:  # noqa: BLE001 - informational
+            text += f" Compile check failed: {exc}"
+        return text
+
+    def download_yara_forge(self) -> None:
+        """Explicit user action: confirm, then download YARA Forge in a worker thread."""
+        if self._packs_running:
+            return
+        tier = self._forge_tier()
+        if not common.confirm(self, "Download YARA Forge rules", forge_confirm_text(tier)):
+            return
+        factory = self.pack_manager_factory
+
+        def work(progress: Any) -> str:
+            mgr = factory()
+            info = mgr.download_yara_forge(tier, progress=lambda m: progress(m, 0))
+            return self._installed_message(mgr, info) + f" Release {info.version}."
+
+        self._start_pack_task(f"Downloading YARA Forge ({tier})…", work)
+
+    def _pick_pack_zip(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Install rule pack from zip", "", "Zip archives (*.zip)")
+        if path:
+            self.install_pack(path)
+
+    @staticmethod
+    def pack_name_for(path: str) -> str:
+        import re
+
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(path).stem).strip("-._") or "rules"
+        return stem[:64]
+
+    def install_pack(self, path: str, name: str | None = None) -> None:
+        if self._packs_running:
+            return
+        pack_name = name or self.pack_name_for(path)
+        factory = self.pack_manager_factory
+
+        def work(_p: Any) -> str:
+            mgr = factory()
+            info = mgr.install_from_zip(path, name=pack_name, source_url=Path(path).resolve().as_uri())
+            return self._installed_message(mgr, info)
+
+        self._start_pack_task(f"Installing {Path(path).name}…", work)
+
+    def remove_selected_pack(self) -> None:
+        name = selected_payload(self.packs_table)
+        if not name or self._packs_running:
+            return
+        if not common.confirm(self, "Remove rule pack", f"Remove the rule pack '{name}' from this PC?"):
+            return
+        factory = self.pack_manager_factory
+
+        def work(_p: Any) -> str:
+            removed = factory().remove(name)
+            return f"Removed {name}." if removed else f"{name} was not installed."
+
+        self._start_pack_task(f"Removing {name}…", work)
 
     # ---- helpers --------------------------------------------------------------------------------------
     def _with_browse(self, edit: QLineEdit, directory: bool) -> QWidget:
@@ -346,6 +510,11 @@ class SettingsPage(QWidget):
         self.remove_trusted_btn.setEnabled(bool(self.trusted_list.selectedItems()))
         self.save_btn.setEnabled(not self.state.busy)
         self.register_baseline_btn.setEnabled(self.state.service is not None and not self.state.busy)
+        running = getattr(self, "_packs_running", False)
+        if hasattr(self, "packs_table"):
+            self.download_forge_btn.setEnabled(not running)
+            self.install_pack_btn.setEnabled(not running)
+            self.remove_pack_btn.setEnabled(not running and selected_payload(self.packs_table) is not None)
 
     # ---- load / save ----------------------------------------------------------------------------------
     def load(self) -> None:
@@ -357,6 +526,7 @@ class SettingsPage(QWidget):
             edit.setText(getattr(s.tools, key, ""))
         self.clamav_check.setChecked(s.enable_clamav)
         self.ghidra_check.setChecked(s.enable_ghidra)
+        self.rule_packs_check.setChecked(bool(getattr(s, "enable_rule_packs", True)))
         idx = self.ai_mode.findData((s.ai_mode or "off").lower())
         self.ai_mode.setCurrentIndex(max(0, idx))
         self.ollama_url.setText(s.ollama_url)
@@ -384,6 +554,7 @@ class SettingsPage(QWidget):
             tools=ToolPaths(**{k: e.text().strip() for k, e in self.tool_edits.items()}).model_dump(),
             enable_clamav=self.clamav_check.isChecked(),
             enable_ghidra=self.ghidra_check.isChecked(),
+            enable_rule_packs=self.rule_packs_check.isChecked(),
             ai_mode=mode,
             ollama_url=self.ollama_url.text().strip(),
             ollama_model=self.ollama_model.text().strip(),

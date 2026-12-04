@@ -332,7 +332,16 @@ class ScanPage(QWidget):
             return
         if outcome == "NOT_NEEDED":
             verdict = enum_name(result.verdict)
-            if verdict == "NO_THREAT_DETECTED":
+            coverage = (getattr(result, "details", None) or {}).get("coverage_warning")
+            if verdict == "NO_THREAT_DETECTED" and coverage:
+                self._show_card(
+                    "warning",
+                    "NO THREAT DETECTED — LIMITED COVERAGE",
+                    f"{coverage}\n\n{NO_THREAT_CAVEAT}",
+                    rationale,
+                    common_btns,
+                )
+            elif verdict == "NO_THREAT_DETECTED":
                 self._show_card("info", "NO THREAT DETECTED", NO_THREAT_CAVEAT, rationale, common_btns)
             else:
                 self._show_card(

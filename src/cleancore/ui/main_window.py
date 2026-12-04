@@ -22,14 +22,14 @@ from PySide6.QtWidgets import (
 from cleancore.core.config import Settings
 from cleancore.ui.ai_page import AIPage
 from cleancore.ui.analysis_page import AnalysisPage
-from cleancore.ui.common import label
+from cleancore.ui.common import label, set_rows
 from cleancore.ui.dashboard import DashboardPage
 from cleancore.ui.history_page import HistoryPage
 from cleancore.ui.quarantine_page import QuarantinePage
 from cleancore.ui.recovery_page import RecoveryPage
 from cleancore.ui.scan_page import ScanPage
 from cleancore.ui.settings_page import SettingsPage
-from cleancore.ui.state import AppState
+from cleancore.ui.state import LOADING_MESSAGE, AppState
 from cleancore.ui.theme import STYLESHEET
 
 PAGES: list[tuple[str, str, type[QWidget]]] = [
@@ -89,6 +89,7 @@ class MainWindow(QMainWindow):
         self.state.navigate.connect(self.navigate)
         self.state.service_changed.connect(self._update_status)
         self.state.busy_changed.connect(lambda _b: self._update_status())
+        self.state.loading_changed.connect(lambda _b: self._update_status())
         self._update_status()
 
     def navigate(self, key: str) -> None:
@@ -99,13 +100,28 @@ class MainWindow(QMainWindow):
         return PAGE_KEYS[self.stack.currentIndex()]
 
     def _update_status(self) -> None:
-        if self.state.service is None:
+        if self.state.loading:
+            msg = LOADING_MESSAGE
+        elif self.state.service is None:
             msg = f"Service unavailable: {self.state.service_error or 'not started'}"
         elif self.state.busy:
             msg = "Working…"
         else:
             msg = f"Ready · AI: {self.state.settings.ai_mode} · Output: {self.state.settings.output_dir}"
         self.statusBar().showMessage(msg)
+        self._sync_loading_hints()
+
+    def _sync_loading_hints(self) -> None:
+        """Tell the user why Analyze & Clean and the engine list are empty/disabled while the engines load."""
+        status = getattr(self.pages.get("scan"), "status", None)
+        if status is not None:
+            if self.state.loading:
+                status.setText(LOADING_MESSAGE)
+            elif status.text() == LOADING_MESSAGE:
+                status.setText("Ready.")
+        table = getattr(self.pages.get("dashboard"), "engine_table", None)
+        if table is not None and self.state.loading:
+            set_rows(table, [[LOADING_MESSAGE, "", "", ""]])
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.state.wait_all(10_000)
@@ -123,6 +139,7 @@ def create_app(argv: list[str] | None = None) -> QApplication:
 
 def run(argv: list[str] | None = None, service_factory: Callable[[Settings], Any] | None = None) -> int:
     app = create_app(argv)
-    window = MainWindow(AppState(Settings.load(), service_factory))
+    # The service (engines, YARA rules, database) is built on a worker thread after the window is shown.
+    window = MainWindow(AppState(Settings.load(), service_factory, background=True))
     window.show()
     return app.exec()

@@ -46,3 +46,36 @@ cleancore engines
 cleancore analyze suspicious.exe
 cleancore clean infected.docm -o C:\Cleaned
 ```
+
+## Recognize known malware: signature rule packs and ClamAV
+Out of the box CleanCore only has its own small rule set and structural heuristics, so **known malware
+may not be recognized**. The Dashboard shows a warning while no third-party signature source is active.
+Add at least one of:
+
+**YARA rule packs** (Settings → *Signature rule packs*, or the command line):
+- *Download YARA Forge (core) rules…* fetches the latest weekly package from
+  https://github.com/YARAHQ/yara-forge/releases (`yara-forge-rules-core.zip`; `extended` and `full` are
+  larger and noisier). You are asked to confirm first; the download is HTTPS-only, size-capped and
+  checked against the SHA-256 digest GitHub publishes. Nothing is uploaded.
+- *Install pack from zip…* installs any zip of `.yar`/`.yara` files (e.g. a signature-base export).
+  Only rule files are extracted; archives with path traversal or zip-bomb characteristics are refused.
+- Packs live in `%LOCALAPPDATA%\CleanCoreAI\rules\packs\<name>\` with a `pack.json` recording source,
+  version, archive SHA-256 and license note. Each pack is compiled separately; rules that yara-x cannot
+  compile are skipped and reported on the Dashboard (YARA engine detail).
+- Rules with a `score` meta (YARA Forge, signature-base) are weighted by it: score ≥ 75 is a
+  detection (MALICIOUS), 60–74 a medium detection (SUSPICIOUS), 40–59 an indicator, lower or missing a
+  weak indicator.
+- The rules are written by third parties under their own licenses (see each rule's `license` meta);
+  you are responsible for complying with them. CleanCore does not redistribute them.
+
+```powershell
+cleancore rules list [--compile]
+cleancore rules update-yara-forge --tier core      # core | extended | full
+cleancore rules install my-rules.zip --name my-rules --source https://example.org/my-rules.zip
+cleancore rules remove my-rules
+```
+
+**ClamAV**: run `cleancore clamav-help` for step-by-step instructions. Install it from
+https://www.clamav.net/downloads, then run `freshclam` to download its signatures. CleanCore finds
+`clamscan.exe` on PATH or in `C:\Program Files\ClamAV`, and warns when the signature database is older
+than 7 days.

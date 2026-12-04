@@ -21,13 +21,39 @@ log = logging.getLogger(__name__)
 MAX_LIEF_INPUT = 256 * 1024 * 1024
 MAX_SECTIONS_REPORTED = 96
 
-try:  # optional at runtime
-    import lief as _lief
+_UNLOADED: Any = object()
+_lief: Any = _UNLOADED
+"""The lief module, loaded lazily on first scan: importing its large native library can take tens of
+seconds the first time (antivirus scanning), which must not delay application start-up."""
 
-    with contextlib.suppress(AttributeError):
-        _lief.logging.disable()
-except ImportError:  # pragma: no cover - depends on environment
-    _lief = None
+
+def _get_lief() -> Any:
+    global _lief
+    if _lief is _UNLOADED:
+        try:  # optional at runtime
+            import lief
+
+            with contextlib.suppress(AttributeError):
+                lief.logging.disable()
+            _lief = lief
+        except ImportError:  # pragma: no cover - depends on environment
+            _lief = None
+    return _lief
+
+
+def _lief_installed() -> tuple[bool, str | None]:
+    """Check availability without importing the native module."""
+    if _lief is not _UNLOADED:
+        return _lief is not None, (str(getattr(_lief, "__version__", "")) or None) if _lief else None
+    import importlib.metadata
+    import importlib.util
+
+    if importlib.util.find_spec("lief") is None:
+        return False, None
+    try:
+        return True, importlib.metadata.version("lief")
+    except importlib.metadata.PackageNotFoundError:
+        return True, None
 
 _MAGICS = (
     b"MZ",
@@ -112,12 +138,13 @@ def describe_generic(binary: Any) -> dict[str, Any]:
 
 def parse_bytes(data: bytes) -> Any:
     """Parse with LIEF from memory. Returns a LIEF binary or None. Never raises."""
-    if _lief is None or len(data) > MAX_LIEF_INPUT:
+    lief = _get_lief()
+    if lief is None or len(data) > MAX_LIEF_INPUT:
         return None
     try:
         if data[:2] == b"MZ":
-            return _lief.PE.parse(io.BytesIO(data))
-        return _lief.parse(io.BytesIO(data))
+            return lief.PE.parse(io.BytesIO(data))
+        return lief.parse(io.BytesIO(data))
     except Exception as exc:  # noqa: BLE001 - native parser on hostile input
         log.debug("lief parse failed: %s", exc)
         return None
@@ -154,9 +181,10 @@ class LiefEngine(Engine):
     content_engine = True
 
     def available(self) -> tuple[bool, str | None, str | None]:
-        if _lief is None:
+        ok, version = _lief_installed()
+        if not ok:
             return False, None, "LIEF Python module not installed (pip install lief)"
-        return True, str(getattr(_lief, "__version__", "")) or None, None
+        return True, version, None
 
     def applies(self, ctx: ScanContext) -> bool:
         return ctx.identity.file_type in (FileType.PE, FileType.ELF, FileType.MACHO) or ctx.data[
@@ -165,7 +193,8 @@ class LiefEngine(Engine):
 
     def run(self, ctx: ScanContext) -> list[Finding]:
         pe = ctx.details.get("pe") if isinstance(ctx.details.get("pe"), dict) else None
-        if _lief is None:
+        lief = _get_lief()
+        if lief is None:
             raise EngineError("LIEF Python module not available")
         if len(ctx.data) > MAX_LIEF_INPUT:
             raise EngineError(f"file larger than the {MAX_LIEF_INPUT} byte LIEF input limit")
@@ -189,7 +218,7 @@ class LiefEngine(Engine):
                     )
                 ]
             return []
-        is_pe = _lief is not None and isinstance(binary, _lief.PE.Binary)
+        is_pe = isinstance(binary, lief.PE.Binary)
         info = describe_pe(binary) if is_pe else describe_generic(binary)
         info["parsed"] = True
         findings: list[Finding] = []

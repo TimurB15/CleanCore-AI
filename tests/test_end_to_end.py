@@ -324,3 +324,24 @@ def test_scan_recorded_in_history(service, tmp_path):
     src = sc.write(tmp_path / "in" / "bundle.zip", data)
     service.clean(src)
     assert service.db.count_scans() == 1
+
+
+def test_limited_coverage_warning_when_no_signature_source(tmp_path, settings):
+    """With no rule pack and no ClamAV, a 'no threat' result must say only heuristics ran."""
+    import json
+
+    from cleancore.core.orchestrator import CleanCoreService
+    from tests.fixtures.builders import make_pe
+
+    settings.enable_clamav = False
+    sample = tmp_path / "plain.exe"
+    sample.write_bytes(make_pe())
+    svc = CleanCoreService(settings, home=tmp_path / "home")
+    report = svc.clean(sample, output_dir=tmp_path / "out")
+    warning = report.result.details.get("coverage_warning")
+    assert warning and "rule pack" in warning.lower()
+    from pathlib import Path
+
+    data = json.loads(Path(report.report_json).read_text(encoding="utf-8"))
+    assert data["coverage_warning"] == warning
+    assert "Limited coverage" in Path(report.report_html).read_text(encoding="utf-8")
