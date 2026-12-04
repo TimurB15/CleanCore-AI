@@ -1,0 +1,47 @@
+name: Feature request
+description: Suggest a new engine, recovery strategy, or improvement.
+title: "[Feature]: "
+labels: [enhancement, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > **Never attach live malware.** Refer to example samples by **SHA-256 hash** only.
+        >
+        > New recovery strategies must be deterministic and come with a proof step (see `docs/RECOVERY_POLICY.md`).
+        > Packing, obfuscation, missing signatures and API imports are *indicators*, never *detections*.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / use case
+      description: What are you trying to do that CleanCore cannot do today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: Verification / proof (for recovery strategies)
+      description: How would CleanCore prove the cleaned output is correct (signature, known-good hash, structural check, re-scan)?
+  - type: textarea
+    id: deps
+    attributes:
+      label: New dependencies or third-party code
+      description: Name, license and whether it would be bundled or used as an external tool.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Confirmation
+      options:
+        - label: I have not attached any live malware; any samples are referenced by hash only.
+          required: true

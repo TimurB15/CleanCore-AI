@@ -1,0 +1,105 @@
+name: Bug report
+description: Something in CleanCore AI does not work as documented.
+title: "[Bug]: "
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > [!WARNING]
+        > **Never attach live malware, infected files, or password-protected malware archives** to an issue.
+        > Identify samples by **SHA-256 hash** (and a public reference such as a MalwareBazaar/VirusTotal link if one exists).
+        > If you can, reproduce the problem with a harmless synthetic file instead.
+        >
+        > Security vulnerabilities (parser crash on crafted input, quarantine escape, false "verified clean", privacy leak…)
+        > must be reported privately via **GitHub Security Advisories**, not here.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety confirmation
+      options:
+        - label: I have not attached any live malware or infected file; samples are referenced by hash only.
+          required: true
+        - label: This is not a security vulnerability (those go to Security Advisories).
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: CleanCore AI version
+      description: Shown in the About dialog, or `python -c "import cleancore; print(cleancore.__version__)"`.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation method
+      options:
+        - Release zip (CleanCoreAI-vX.Y.Z-win64.zip)
+        - scripts/install.ps1
+        - Development checkout (scripts/setup_dev.ps1)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2 (x64)"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      multiple: true
+      options:
+        - Analysis / engines
+        - Recovery (cleaned output)
+        - Quarantine / history
+        - Reports
+        - AI analyst
+        - Sandbox
+        - GUI
+        - CLI
+        - Installation / build
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the recovery outcome (NOT_NEEDED / REPAIRABLE / REBUILDABLE / UNCERTAIN / UNRECOVERABLE) if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Use synthetic or benign files where possible.
+      placeholder: |
+        1. cleancore clean C:\samples\file.docm -o C:\Cleaned
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: sha256
+    attributes:
+      label: Sample SHA-256 (if a specific file is involved)
+      description: Hash only. Do NOT upload the file.
+      placeholder: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  - type: textarea
+    id: engines
+    attributes:
+      label: Engine status
+      description: Output of `cleancore engines` (which optional tools are installed).
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / JSON report excerpt
+      description: Redact usernames and paths you do not want to share. No file contents.
+      render: text

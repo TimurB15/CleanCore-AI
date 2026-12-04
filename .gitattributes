@@ -1,0 +1,20 @@
+# Normalize line endings in the repository.
+* text=auto
+
+*.py   text eol=lf
+*.md   text
+*.yml  text eol=lf
+*.yaml text eol=lf
+*.toml text eol=lf
+*.json text
+*.java text
+*.yar  text
+*.ps1  text eol=crlf
+
+# Binary assets (never diffed / normalized)
+*.png  binary
+*.ico  binary
+*.jpg  binary
+*.zip  binary
+*.exe  binary
+*.dll  binary

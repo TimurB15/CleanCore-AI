@@ -1,0 +1,8 @@
+# Runtime dependencies (pinned). Regenerate with scripts/setup_dev.ps1 and review licenses in docs/DEPENDENCIES.md.
+PySide6==6.12.1
+SQLAlchemy==2.1.9
+pydantic==2.14.4
+pefile==2024.8.26
+olefile==0.47
+yara-x==1.25.0
+lief==1.0.0

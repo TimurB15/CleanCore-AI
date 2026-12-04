@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cleancore-ai"
+version = "0.1.0"
+description = "AI-assisted malware analysis and verifiable safe recovery for Windows"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+authors = [{ name = "CleanCore AI contributors" }]
+classifiers = [
+  "Programming Language :: Python :: 3.12",
+  "Operating System :: Microsoft :: Windows",
+  "Topic :: Security",
+  "License :: OSI Approved :: MIT License",
+]
+dependencies = [
+  "PySide6>=6.8,<7",
+  "SQLAlchemy>=2.0,<3",
+  "pydantic>=2.7,<3",
+  "pefile>=2024.8.26",
+  "olefile>=0.47",
+  "yara-x>=1.0,<2",
+  "lief>=0.16",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-qt>=4.4", "ruff>=0.6", "pyinstaller>=6.16", "cyclonedx-bom>=9"]
+
+[project.scripts]
+cleancore = "cleancore.cli:main"
+
+[project.gui-scripts]
+cleancore-gui = "cleancore.ui.main_window:run"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+cleancore = ["detection/rules/*.yar", "reverse_engineering/ghidra_scripts/*.java"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"

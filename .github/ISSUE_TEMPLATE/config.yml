@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability (private)
+    url: https://github.com/TimurB15/CleanCore-AI/security/advisories/new
+    about: Report vulnerabilities privately via GitHub Security Advisories. Never in a public issue, never with live malware.
+  - name: Security policy
+    url: https://github.com/TimurB15/CleanCore-AI/blob/main/SECURITY.md
+    about: Scope and safe-handling rules for security reports.
